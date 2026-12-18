@@ -1,0 +1,72 @@
+name: Continuous Delivery
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  test-gate:
+    uses: ./.github/workflows/ci.yml
+
+  build-and-push:
+    needs: test-gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      sha_tag: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v3
+      - name: Build and push backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ github.repository }}-backend:${{ github.sha }}
+            ${{ env.REGISTRY }}/${{ github.repository }}-backend:latest
+      - name: Build and push frontend image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ github.repository }}-frontend:${{ github.sha }}
+            ${{ env.REGISTRY }}/${{ github.repository }}-frontend:latest
+
+  deploy-environment:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    if: ${{ vars.DEPLOY_ENABLED == 'true' }}
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy via SSH to Target Host / AWS EC2
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          IMAGE_TAG: ${{ needs.build-and-push.outputs.sha_tag }}
+        run: |
+          mkdir -p ~/.ssh
+          echo "$DEPLOY_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" << 'EOF'
+            cd /opt/industrial-ai-platform
+            export IMAGE_TAG=${IMAGE_TAG}
+            docker compose -f docker-compose.yml -f infrastructure/docker/docker-compose.prod.yml pull
+            docker compose -f docker-compose.yml -f infrastructure/docker/docker-compose.prod.yml up -d
+            docker compose exec -T backend alembic upgrade head
+            curl -fsS http://localhost/api/v1/ready
+          EOF

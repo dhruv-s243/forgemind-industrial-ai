@@ -1,0 +1,17 @@
+# Production override for GHCR-built images & AWS / Enterprise deployment
+# Usage: docker compose -f docker-compose.yml -f infrastructure/docker/docker-compose.prod.yml up -d
+services:
+  backend:
+    image: ghcr.io/${GITHUB_REPOSITORY:-org/industrial-ai-platform}-backend:${IMAGE_TAG:-latest}
+    environment:
+      APP_ENV: production
+      DEBUG: "false"
+
+  worker:
+    image: ghcr.io/${GITHUB_REPOSITORY:-org/industrial-ai-platform}-backend:${IMAGE_TAG:-latest}
+    environment:
+      APP_ENV: production
+      DEBUG: "false"
+
+  frontend:
+    image: ghcr.io/${GITHUB_REPOSITORY:-org/industrial-ai-platform}-frontend:${IMAGE_TAG:-latest}
